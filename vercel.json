@@ -1,0 +1,10 @@
+{
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm --filter @merit/api build && pnpm --filter web build",
+  "outputDirectory": "apps/web/dist",
+  "functions": { "api/index.ts": { "maxDuration": 30, "includeFiles": "docs/merit-openapi.json" } },
+  "rewrites": [
+    { "source": "/api/v1/:path*", "destination": "/api/index" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

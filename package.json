@@ -1,0 +1,18 @@
+{
+  "name": "merit",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "pnpm --filter ./apps/web dev",
+    "build": "pnpm --filter ./apps/web build",
+    "lint": "pnpm --filter ./apps/web lint",
+    "preview": "pnpm --filter ./apps/web preview",
+    "api:dev": "pnpm --filter @merit/api dev",
+    "api:build": "pnpm --filter @merit/api build",
+    "api:test": "pnpm --filter @merit/api test",
+    "api:db:test": "pnpm --filter @merit/api db:test"
+  }
+}
