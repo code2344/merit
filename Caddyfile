@@ -1,4 +1,4 @@
-{$MERIT_DOMAIN} {
+http://{$MERIT_DOMAIN} {
     encode zstd gzip
 
     handle /api/* {

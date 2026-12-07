@@ -32,26 +32,27 @@ For database integration tests, run `pnpm --filter @merit/api test:integration:l
 
 ## Docker deployment
 
-The Compose stack builds the API and frontend, serves the frontend with Caddy, and joins the API to an existing PostgreSQL Docker network. It does not create another database. Find the network used by the PostgreSQL container with `docker inspect atlas-postgres --format '{{json .NetworkSettings.Networks}}'` and use its network name in the root `.env` file.
+GitHub Actions builds the API and frontend images and publishes them to GitHub Container Registry. The Compose stack pulls those images, serves the frontend with Caddy, and joins the API to an existing PostgreSQL Docker network. It does not create another database. Find the network used by the PostgreSQL container with `docker inspect atlas-postgres --format '{{json .NetworkSettings.Networks}}'` and use its network name in the root `.env` file.
 
 ```sh
 cp compose.env.example .env
 cp apps/api/.env.example apps/api/.env
 ```
 
-Set `MERIT_DOMAIN` and `POSTGRES_NETWORK` in `.env`. In `apps/api/.env`, set `DATABASE_URL` to the database service's Docker network address, such as `postgresql://merit_app:<password>@postgres:5432/merit`, set `WEB_ORIGINS=https://<your-domain>`, and fill in the R2 variables. The API uses direct TCP access inside Docker; it does not need the WebSocket proxy. Keep both `.env` files out of Git.
+Set `MERIT_DOMAIN` and `POSTGRES_NETWORK` in `.env`. The web container joins the existing `proxy` network, where Traefik routes the Merit hostname to it; it does not bind host ports. In `apps/api/.env`, set `DATABASE_URL` to the database service's Docker network address, such as `postgresql://merit_app:<password>@postgres:5432/merit`, set `WEB_ORIGINS=https://<your-domain>`, and fill in the R2 variables. The API uses direct TCP access inside Docker; it does not need the WebSocket proxy. Keep both `.env` files out of Git.
 
 After reviewing `database/migrations/002_rubrics_and_grading.sql`, apply it with a PostgreSQL administrator account if the first migration is already installed. For the existing `atlas-postgres` container, one option is:
 
 ```sh
 docker exec -i atlas-postgres psql -U <admin-role> -d merit -v ON_ERROR_STOP=1 < database/migrations/002_rubrics_and_grading.sql
 docker compose config -q
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose exec api node dist-cli/scripts/test-db.js
 docker compose logs --tail=50 api web
 ```
 
-The Caddy container binds ports 80 and 443 for automatic HTTPS. Point `MERIT_DOMAIN` at the server and keep those ports available, or adapt the `web` service if another reverse proxy already owns them. If the users table is empty, create the first account with `docker compose exec api node dist-cli/scripts/bootstrap-admin.js <email> <username> '<display name>'`, then open `/reset-password?token=<printed-token>` on your Merit domain. Run `docker compose exec api node dist-cli/scripts/cleanup-uploads.js` periodically to remove abandoned uploads. For updates, pull the repository and run `docker compose up -d --build` again.
+The two images are initially private unless their GitHub package visibility is changed to public. Make `merit-api` and `merit-web` public in GitHub Packages for anonymous pulls, or authenticate Docker to `ghcr.io` with a token that has `read:packages`. Traefik serves the public hostname and passes HTTP to Caddy over the `proxy` network. If the users table is empty, create the first account with `docker compose exec api node dist-cli/scripts/bootstrap-admin.js <email> <username> '<display name>'`, then open `/reset-password?token=<printed-token>` on your Merit domain. Run `docker compose exec api node dist-cli/scripts/cleanup-uploads.js` periodically to remove abandoned uploads. For updates, pull the repository, then run `docker compose pull` and `docker compose up -d` again. The Compose services have CPU and memory limits so Merit cannot take all of a shared server's resources.
 
 For WebSocket database access, run the [Neon wsproxy](https://github.com/neondatabase/wsproxy) on the services VM with its target restricted to the internal PostgreSQL address, such as `postgres:5432`. Expose only the proxy through Cloudflare Tunnel. Protect its hostname with a Cloudflare Access service-token policy. Set `DATABASE_TRANSPORT=websocket`, `DATABASE_WS_PROXY=wss://<protected-host>/v1`, `CF_ACCESS_CLIENT_ID`, and `CF_ACCESS_CLIENT_SECRET` on Vercel. Keep `DATABASE_URL` pointed at the internal PostgreSQL host; the driver sends that target to the restricted proxy. Test the transport with `pnpm api:db:test` using the WebSocket environment before deployment. This setup has not been tested against the live proxy.
 

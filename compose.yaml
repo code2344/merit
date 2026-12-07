@@ -1,44 +1,44 @@
 services:
   api:
-    build:
-      context: .
-      target: api
+    image: ghcr.io/code2344/merit-api:latest
     env_file:
       - ./apps/api/.env
     environment:
       NODE_ENV: production
       DATABASE_TRANSPORT: tcp
       PORT: "3001"
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 320m
+    cpus: 0.75
     restart: unless-stopped
     networks:
       - merit
       - postgres
 
   web:
-    build:
-      context: .
-      target: web
+    image: ghcr.io/code2344/merit-web:latest
     environment:
       MERIT_DOMAIN: ${MERIT_DOMAIN:?Set MERIT_DOMAIN in .env}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - caddy_data:/data
-      - caddy_config:/config
+    mem_limit: 128m
+    cpus: 0.25
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.merit.rule: Host(`${MERIT_DOMAIN}`)
+      traefik.http.routers.merit.entrypoints: web
+      traefik.http.services.merit.loadbalancer.server.port: "80"
     depends_on:
       - api
     restart: unless-stopped
     networks:
       - merit
+      - proxy
 
 networks:
   merit:
   postgres:
     external: true
     name: ${POSTGRES_NETWORK:?Set POSTGRES_NETWORK in .env}
-
-volumes:
-  caddy_data:
-  caddy_config:
+  proxy:
+    external: true
+    name: proxy
