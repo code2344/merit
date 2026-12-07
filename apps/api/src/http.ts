@@ -28,7 +28,7 @@ export const noBody = (req: Request) => {
 export const missing = (): never => fail(404, "not_found", "Not found");
 export const conflicted = (): never => fail(409, "conflict", "Conflicting record");
 
-export async function owned(table: "courses" | "assessments" | "submissions" | "results" | "criteria" | "criterion_results" | "attachments", recordId: string, userId: string, client: DbClient = database()): Promise<Record<string, unknown>> {
+export async function owned(table: "courses" | "assessments" | "submissions" | "results" | "criteria" | "criterion_results" | "attachments" | "rubrics" | "course_criteria" | "grading_scales", recordId: string, userId: string, client: DbClient = database()): Promise<Record<string, unknown>> {
   const joins: Record<typeof table, string> = {
     courses: "",
     assessments: "JOIN courses c ON c.id=t.course_id",
@@ -37,8 +37,11 @@ export async function owned(table: "courses" | "assessments" | "submissions" | "
     criteria: "JOIN assessments a ON a.id=t.assessment_id JOIN courses c ON c.id=a.course_id",
     criterion_results: "JOIN results r ON r.id=t.result_id JOIN assessments a ON a.id=r.assessment_id JOIN courses c ON c.id=a.course_id",
     attachments: "JOIN assessments a ON a.id=t.assessment_id JOIN courses c ON c.id=a.course_id",
+    rubrics: "JOIN assessments a ON a.id=t.assessment_id JOIN courses c ON c.id=a.course_id",
+    course_criteria: "JOIN courses c ON c.id=t.course_id",
+    grading_scales: "",
   };
-  const owner = table === "courses" ? "t.user_id" : "c.user_id";
+  const owner = table === "courses" || table === "grading_scales" ? "t.user_id" : "c.user_id";
   const result = await client.query(`SELECT t.* FROM ${table} t ${joins[table]} WHERE t.id=$1 AND ${owner}=$2`, [recordId, userId]);
   return result.rows[0] ?? missing();
 }
@@ -59,7 +62,7 @@ export function record(row: Record<string, unknown>): Record<string, unknown> {
     if (value instanceof Date) output[key] = ["assigned_date", "marked_at"].includes(key)
       ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`
       : value.toISOString();
-    else if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value) && ["marks_awarded", "max_marks", "weighting", "percentage", "size_bytes"].includes(key)) output[key] = Number(value);
+    else if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value) && ["marks_awarded", "max_marks", "weighting", "relative_weight", "percentage", "size_bytes"].includes(key)) output[key] = Number(value);
   }
   return output;
 }

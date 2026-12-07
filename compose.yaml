@@ -1,0 +1,44 @@
+services:
+  api:
+    build:
+      context: .
+      target: api
+    env_file:
+      - ./apps/api/.env
+    environment:
+      NODE_ENV: production
+      DATABASE_TRANSPORT: tcp
+      PORT: "3001"
+    restart: unless-stopped
+    networks:
+      - merit
+      - postgres
+
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      MERIT_DOMAIN: ${MERIT_DOMAIN:?Set MERIT_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - merit
+
+networks:
+  merit:
+  postgres:
+    external: true
+    name: ${POSTGRES_NETWORK:?Set POSTGRES_NETWORK in .env}
+
+volumes:
+  caddy_data:
+  caddy_config:

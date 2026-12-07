@@ -35,8 +35,10 @@ try {
   try {
     const schema = fileURLToPath(new URL("../../../database/schema.sql", import.meta.url));
     const migration = fileURLToPath(new URL("../../../database/migrations/001_api_support.sql", import.meta.url));
+    const rubricMigration = fileURLToPath(new URL("../../../database/migrations/002_rubrics_and_grading.sql", import.meta.url));
     await client.query(readFileSync(schema, "utf8"));
     await client.query(readFileSync(migration, "utf8"));
+    await client.query(readFileSync(rubricMigration, "utf8"));
   } finally { await client.end(); }
   const child = spawn("pnpm", ["exec", "vitest", "run"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),

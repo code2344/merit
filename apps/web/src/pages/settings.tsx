@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, send, setSession } from '@/lib/api';
 import { useAuth } from '@/lib/use-auth';
 import { Notice, PageHead } from '@/components/page-parts';
+import GradingScales from '@/components/grading-scales';
 export function PasswordForm({ required = false }: { required?: boolean }) {
   const [current, setCurrent] = useState(''); const [next, setNext] = useState(''); const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
@@ -37,6 +38,7 @@ export default function Settings() {
   return <div className="page-stack"><PageHead title="Settings" description="Your profile and account." />{error && <Notice message={error} />}{message && <p className="success-note" role="status">{message}</p>}
     <section className="detail-section"><form onSubmit={save} className="form-stack narrow-form"><h2>Profile</h2><label>Display name<input required value={name} onChange={event => setName(event.target.value)} /></label><label>Username<input required value={username} onChange={event => setUsername(event.target.value)} /></label><label>Email<input disabled value={user?.email ?? ''} /></label><button className="button" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button></form></section>
     <section className="detail-section"><PasswordForm /></section>
+    <section className="detail-section"><GradingScales /></section>
     <section className="detail-section"><h2>Your data</h2><p className="muted">Download your classes, assessments, results and file records as JSON.</p><button className="button" onClick={() => void exportData()}>Download export</button></section>
     <button className="text-button" onClick={() => void logout()}>Sign out</button>
   </div>;

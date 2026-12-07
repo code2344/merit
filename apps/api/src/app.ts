@@ -12,6 +12,8 @@ import { authRoutes, adminRoutes, requireAuth } from "./auth.js";
 import { meRoutes } from "./me.js";
 import { resourceRoutes } from "./resources.js";
 import { attachmentRoutes } from "./attachments.js";
+import { rubricRoutes } from "./rubrics.js";
+import { templateRoutes } from "./templates.js";
 import { database } from "./db.js";
 import { createHash } from "node:crypto";
 
@@ -76,6 +78,8 @@ export function createApp() {
   router.use(requireAuth);
   router.use(meRoutes());
   router.use(resourceRoutes());
+  router.use(rubricRoutes());
+  router.use(templateRoutes());
   router.use(attachmentRoutes());
   router.use("/admin", adminRoutes());
   app.use("/api/v1", router);

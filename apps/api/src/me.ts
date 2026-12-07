@@ -23,13 +23,10 @@ export async function stats(userId: string, courseId?: string) {
       count(DISTINCT a.id) FILTER (WHERE a.status IN ('pending','in_progress','submitted')) AS pending_count
      FROM courses c LEFT JOIN assessments a ON a.course_id=c.id WHERE c.user_id=$1 ${scope}`, values);
   const average = await database().query<{ average_percentage: string | null }>(
-    `SELECT avg(latest.marks_awarded/latest.max_marks*100) AS average_percentage FROM (
-       SELECT DISTINCT ON (a.id) r.marks_awarded,r.max_marks FROM results r
+    `SELECT avg(r.marks_awarded/r.max_marks*100) AS average_percentage FROM results r
        JOIN assessments a ON a.id=r.assessment_id JOIN courses c ON c.id=a.course_id
-       WHERE c.user_id=$1 ${scope} AND r.marks_awarded IS NOT NULL AND r.max_marks>0
-         AND NOT EXISTS (SELECT 1 FROM results newer WHERE newer.supersedes_id=r.id)
-       ORDER BY a.id,r.created_at DESC,r.id DESC
-     ) latest`, values);
+       WHERE c.user_id=$1 ${scope} AND r.rubric_id IS NULL AND r.marks_awarded IS NOT NULL AND r.max_marks>0
+         AND NOT EXISTS (SELECT 1 FROM results newer WHERE newer.supersedes_id=r.id)`, values);
   const row = counts.rows[0]!;
   return {
     course_count: Number(row.course_count), assessment_count: Number(row.assessment_count),
@@ -56,6 +53,33 @@ export function meRoutes() {
     one(res, record(result.rows[0]!));
   });
   router.get("/me/stats", async (req, res) => one(res, await stats(getActor(req).id)));
+  router.get("/me/analysis", async (req, res) => {
+    const userId = getActor(req).id;
+    const results = await database().query<Record<string, unknown>>(
+      `SELECT r.*,a.title AS assessment_title,c.id AS course_id,c.name AS course_name,c.academic_year,
+         ru.name AS rubric_name
+       FROM results r JOIN assessments a ON a.id=r.assessment_id JOIN courses c ON c.id=a.course_id
+       LEFT JOIN rubrics ru ON ru.id=r.rubric_id
+       WHERE c.user_id=$1 AND NOT EXISTS (SELECT 1 FROM results newer WHERE newer.supersedes_id=r.id)
+       ORDER BY COALESCE(r.marked_at::timestamptz,r.received_at,r.created_at),r.id`, [userId]);
+    const ratings = await database().query<Record<string, unknown>>(
+      `SELECT cr.id,cr.result_id,cr.criterion_id,cr.rating,cr.marks_awarded,cr.feedback,
+         ct.title AS criterion_title,ct.course_criterion_id,cc.title AS course_criterion_title,
+         ru.name AS rubric_name,r.category,c.id AS course_id,c.name AS course_name,c.academic_year,
+         a.id AS assessment_id,a.title AS assessment_title
+       FROM criterion_results cr JOIN criteria ct ON ct.id=cr.criterion_id
+       JOIN results r ON r.id=cr.result_id JOIN assessments a ON a.id=r.assessment_id
+       JOIN courses c ON c.id=a.course_id LEFT JOIN rubrics ru ON ru.id=ct.rubric_id
+       LEFT JOIN course_criteria cc ON cc.id=ct.course_criterion_id
+       WHERE c.user_id=$1 AND NOT EXISTS (SELECT 1 FROM results newer WHERE newer.supersedes_id=r.id)
+       ORDER BY c.academic_year,a.id,cr.id`, [userId]);
+    one(res, { results: results.rows.map(row => {
+      const result = record(row);
+      const marks = result.marks_awarded, max = result.max_marks;
+      result.percentage = typeof marks === "number" && typeof max === "number" && max > 0 ? Math.round(marks / max * 10000) / 100 : null;
+      return result;
+    }), ratings: ratings.rows.map(record) });
+  });
   router.get("/me/storage", async (req, res) => one(res, await storageUsage(getActor(req).id)));
   router.get("/me/export", async (req, res) => {
     const userId = getActor(req).id;
@@ -71,7 +95,19 @@ export function meRoutes() {
     };
     const [results, criteria, criterion_results, submissions, attachments] = await Promise.all([
       nested("results"), nested("criteria"), nested("criterion_results"), nested("submissions"), nested("attachments")]);
-    one(res, { courses: course.rows.map(record), assessments: assessment.rows.map(record), results, criteria, criterion_results, submissions, attachments, exported_at: new Date().toISOString() });
+    const [scales, scaleValues, courseCriteria, rubrics, descriptors, templates, templateVersions] = await Promise.all([
+      database().query<Record<string, unknown>>("SELECT * FROM grading_scales WHERE user_id=$1 ORDER BY id", [userId]),
+      database().query<Record<string, unknown>>("SELECT v.* FROM grading_scale_values v JOIN grading_scales s ON s.id=v.scale_id WHERE s.user_id=$1 ORDER BY v.scale_id,v.position", [userId]),
+      database().query<Record<string, unknown>>("SELECT cc.* FROM course_criteria cc JOIN courses c ON c.id=cc.course_id WHERE c.user_id=$1 ORDER BY cc.course_id,cc.position", [userId]),
+      database().query<Record<string, unknown>>("SELECT ru.* FROM rubrics ru JOIN assessments a ON a.id=ru.assessment_id JOIN courses c ON c.id=a.course_id WHERE c.user_id=$1 ORDER BY ru.assessment_id,ru.position", [userId]),
+      database().query<Record<string, unknown>>("SELECT d.* FROM criterion_descriptors d JOIN criteria cr ON cr.id=d.criterion_id JOIN assessments a ON a.id=cr.assessment_id JOIN courses c ON c.id=a.course_id WHERE c.user_id=$1 ORDER BY d.criterion_id,d.rating", [userId]),
+      database().query<Record<string, unknown>>(`SELECT t.id,t.name,t.created_at,COALESCE(max(v.version),0) AS latest_version
+        FROM rubric_templates t LEFT JOIN rubric_template_versions v ON v.template_id=t.id
+        WHERE t.user_id=$1 GROUP BY t.id ORDER BY t.id`, [userId]),
+      database().query<Record<string, unknown>>("SELECT v.* FROM rubric_template_versions v JOIN rubric_templates t ON t.id=v.template_id WHERE t.user_id=$1 ORDER BY v.template_id,v.version", [userId]),
+    ]);
+    one(res, { courses: course.rows.map(record), assessments: assessment.rows.map(record), results, criteria, criterion_results, submissions, attachments,
+      grading_scales: scales.rows.map(record), grading_scale_values: scaleValues.rows.map(record), course_criteria: courseCriteria.rows.map(record), rubrics: rubrics.rows.map(record), criterion_descriptors: descriptors.rows.map(record), rubric_templates: templates.rows.map(row => ({ ...record(row), latest_version: Number(row.latest_version) })), rubric_template_versions: templateVersions.rows.map(record), exported_at: new Date().toISOString() });
   });
   router.get("/courses/:id/stats", async (req, res) => {
     const id = uuid.parse(req.params.id);

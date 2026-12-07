@@ -4,6 +4,7 @@ import { AuthProvider } from '@/lib/auth';
 import { useAuth } from '@/lib/use-auth';
 import Overview from '@/pages/overview';
 import Courses from '@/pages/courses';
+import CourseDetail from '@/pages/course-detail';
 import Assessments from '@/pages/assessments';
 import AssessmentDetail from '@/pages/assessment-detail';
 import Evidence from '@/pages/evidence';
@@ -33,6 +34,7 @@ export default function App() {
     <Route element={<Protected />}>
       <Route index element={<Overview />} />
       <Route path="courses" element={<Courses />} />
+      <Route path="courses/:id" element={<CourseDetail />} />
       <Route path="assessments" element={<Assessments />} />
       <Route path="assessments/:id" element={<AssessmentDetail />} />
       <Route path="evidence" element={<Evidence />} />

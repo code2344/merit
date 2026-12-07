@@ -6,10 +6,10 @@ import { input, uuid } from "./validation.js";
 
 type Resource = "courses" | "assessments" | "results" | "criteria" | "submissions";
 const definitions: Record<Resource, { create: string; update: string; parent?: "courses" | "assessments"; parentKey?: string; allowed: readonly string[] }> = {
-  courses: { create: "CourseCreate", update: "CourseUpdate", allowed: ["name","course_code","academic_year","year_level","teacher","level","credit_points","colour","description","archived"] },
-  assessments: { create: "AssessmentCreate", update: "AssessmentUpdate", parent: "courses", parentKey: "course_id", allowed: ["course_id","title","description","assessment_type","status","assigned_date","due_at","max_marks","weighting","source_url","notes"] },
-  results: { create: "ResultCreate", update: "ResultUpdate", parent: "assessments", parentKey: "assessment_id", allowed: ["marks_awarded","max_marks","grade","feedback","marker","marked_at","received_at","supersedes_id"] },
-  criteria: { create: "CriterionCreate", update: "CriterionUpdate", parent: "assessments", parentKey: "assessment_id", allowed: ["code","title","description","max_marks","weighting","position"] },
+  courses: { create: "CourseCreate", update: "CourseUpdate", allowed: ["name","course_code","academic_year","year_level","teacher","level","credit_points","colour","description","archived","grading_scale_id","semester"] },
+  assessments: { create: "AssessmentCreate", update: "AssessmentUpdate", parent: "courses", parentKey: "course_id", allowed: ["course_id","title","description","assessment_type","status","assigned_date","due_at","max_marks","weighting","source_url","notes","student_reflection"] },
+  results: { create: "ResultCreate", update: "ResultUpdate", parent: "assessments", parentKey: "assessment_id", allowed: ["marks_awarded","max_marks","grade","feedback","marker","marked_at","received_at","supersedes_id","category","rubric_id"] },
+  criteria: { create: "CriterionCreate", update: "CriterionUpdate", parent: "assessments", parentKey: "assessment_id", allowed: ["code","title","description","max_marks","weighting","position","rubric_id","course_criterion_id","relative_weight"] },
   submissions: { create: "SubmissionCreate", update: "SubmissionUpdate", parent: "assessments", parentKey: "assessment_id", allowed: ["version","submission_type","submitted_at","submission_url","notes"] },
 };
 
@@ -34,9 +34,24 @@ async function create(table: Resource, req: Request, parentId?: string) {
     uuid.parse(specifiedParent);
     await owned(definition.parent!, specifiedParent, userId);
   }
+  if (table === "courses" && body.grading_scale_id) await owned("grading_scales", String(body.grading_scale_id), userId);
+  if (table === "results" && body.rubric_id) {
+    const rubric = await owned("rubrics", String(body.rubric_id), userId);
+    if (rubric.assessment_id !== specifiedParent) conflicted();
+  }
+  if (table === "criteria" && body.rubric_id) {
+    const rubric = await owned("rubrics", String(body.rubric_id), userId);
+    if (rubric.assessment_id !== specifiedParent) conflicted();
+  }
+  if (table === "criteria" && body.course_criterion_id) {
+    const courseCriterion = await owned("course_criteria", String(body.course_criterion_id), userId);
+    const assessment = await owned("assessments", String(specifiedParent), userId);
+    if (courseCriterion.course_id !== assessment.course_id) conflicted();
+  }
   if (table === "results" && body.supersedes_id) {
     const previous = await owned("results", String(body.supersedes_id), userId);
     if (previous.assessment_id !== specifiedParent) conflicted();
+    if (previous.category !== (body.category ?? "Overall") || previous.rubric_id !== (body.rubric_id ?? null)) conflicted();
     const superseded = await database().query("SELECT 1 FROM results WHERE supersedes_id=$1", [body.supersedes_id]);
     if (superseded.rowCount) conflicted();
   }
@@ -46,8 +61,18 @@ async function create(table: Resource, req: Request, parentId?: string) {
   if (table === "courses") data.user_id = userId;
   const { keys, values } = fields(data, [...definition.allowed, ...(relation ? [relation] : []), ...(table === "courses" ? ["user_id"] : [])]);
   const placeholders = keys.map((_, i) => `$${i + 1}`).join(",");
-  const result = await database().query<Record<string, unknown>>(
-    `INSERT INTO ${table} (${keys.join(",")}) VALUES (${placeholders}) RETURNING *`, values);
+  const statement = `INSERT INTO ${table} (${keys.join(",")}) VALUES (${placeholders}) RETURNING *`;
+  if (table === "results" && body.supersedes_id) {
+    return transaction(async client => {
+      const result = await client.query<Record<string, unknown>>(statement, values);
+      await client.query(
+        `INSERT INTO criterion_results (result_id,criterion_id,assessment_id,rating,marks_awarded,feedback)
+         SELECT $1,criterion_id,assessment_id,rating,marks_awarded,feedback FROM criterion_results WHERE result_id=$2`,
+        [result.rows[0]!.id, body.supersedes_id]);
+      return clean(table, result.rows[0]!);
+    });
+  }
+  const result = await database().query<Record<string, unknown>>(statement, values);
   return clean(table, result.rows[0]!);
 }
 
@@ -56,8 +81,30 @@ async function update(table: Resource, req: Request) {
   const body = input(definition.update).parse(req.body) as Record<string, unknown>;
   const recordId = id(req);
   const userId = actor(req).id;
-  await owned(table, recordId, userId);
+  const existing = await owned(table, recordId, userId);
   if (definition.parentKey && body[definition.parentKey]) await owned(definition.parent!, String(body[definition.parentKey]), userId);
+  if (table === "assessments" && body.course_id && body.course_id !== existing.course_id) {
+    const linked = await database().query(
+      `SELECT 1 FROM criteria cr JOIN course_criteria cc ON cc.id=cr.course_criterion_id
+       WHERE cr.assessment_id=$1 AND cc.course_id<>$2 LIMIT 1`, [recordId, body.course_id]);
+    if (linked.rowCount) conflicted();
+  }
+  if (table === "courses" && body.grading_scale_id) await owned("grading_scales", String(body.grading_scale_id), userId);
+  if (table === "criteria") {
+    if (body.rubric_id !== undefined && body.rubric_id !== existing.rubric_id) {
+      const rated = await database().query("SELECT 1 FROM criterion_results WHERE criterion_id=$1 LIMIT 1", [recordId]);
+      if (rated.rowCount) conflicted();
+    }
+    if (body.rubric_id) {
+      const rubric = await owned("rubrics", String(body.rubric_id), userId);
+      if (rubric.assessment_id !== existing.assessment_id) conflicted();
+    }
+    if (body.course_criterion_id) {
+      const courseCriterion = await owned("course_criteria", String(body.course_criterion_id), userId);
+      const assessment = await owned("assessments", String(existing.assessment_id), userId);
+      if (courseCriterion.course_id !== assessment.course_id) conflicted();
+    }
+  }
   const { keys, values } = fields(body, definition.allowed);
   const setter = keys.map((key, i) => `${key}=$${i + 1}`).join(",");
   const updatedAt = table === "assessments" ? ",updated_at=now()" : "";
@@ -165,6 +212,17 @@ export function resourceRoutes() {
         seen.add(criterionId);
         const criterion = await owned("criteria", criterionId, actor(req).id, client);
         if (criterion.assessment_id !== result.assessment_id) conflicted();
+        if (result.rubric_id && criterion.rubric_id !== result.rubric_id) conflicted();
+        if (item.rating !== undefined && item.rating !== null) {
+          const scale = await client.query<{ scale_id: string | null }>(
+            `SELECT COALESCE(ru.grading_scale_id,c.grading_scale_id) AS scale_id FROM assessments a
+             JOIN courses c ON c.id=a.course_id LEFT JOIN rubrics ru ON ru.id=$2 WHERE a.id=$1`,
+            [result.assessment_id, criterion.rubric_id]);
+          if (scale.rows[0]?.scale_id) {
+            const allowed = await client.query("SELECT 1 FROM grading_scale_values WHERE scale_id=$1 AND label=$2", [scale.rows[0].scale_id, item.rating]);
+            if (!allowed.rowCount) fail(400, "invalid_rating", "Rating is not in this grading scale");
+          }
+        }
       }
       await client.query("DELETE FROM criterion_results WHERE result_id=$1", [resultId]);
       for (const item of body.criteria) await client.query(
